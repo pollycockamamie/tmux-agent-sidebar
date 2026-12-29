@@ -324,31 +324,19 @@ pub(in crate::cli::hook) fn on_tool_failure(pane: &str, tool_name: &str, error: 
     0
 }
 
-pub(in crate::cli::hook) fn on_stop(
-    pane: &str,
-    ctx: &AgentContext<'_>,
-    last_message: &str,
-    response: Option<&str>,
-    background_tasks: &[crate::event::BackgroundTask],
-    notifications: Option<desktop_notification::DesktopNotificationSettings>,
-) -> i32 {
-    set_agent_meta(pane, ctx);
-    if !last_message.is_empty() {
-        let msg = sanitize_tmux_value(last_message);
-        tmux::apply_pane_options(
-            pane,
-            &[
-                tmux::PaneOptionWrite::Set {
-                    key: tmux::PANE_PROMPT,
-                    value: &msg,
-                },
-                tmux::PaneOptionWrite::Set {
-                    key: tmux::PANE_PROMPT_SOURCE,
-                    value: "response",
-                },
-            ],
-        );
-    }
+/// How [`end_turn`] left the pane.
+struct TurnEnd {
+    /// The pane reached its post-turn status now. False when live
+    /// subagents deferred the resolution to the last `SubagentStop`.
+    resolved: bool,
+    /// Subagents, shells, or other background work outlive the turn.
+    bg_work_live: bool,
+}
+
+/// End-of-turn bookkeeping shared by [`on_stop`] and [`on_interrupt`]:
+/// settle the subagent guard, the run clock, the task-reset marker, and the
+/// status. Attention and notifications are left to the caller.
+fn end_turn(pane: &str, background_tasks: &[crate::event::BackgroundTask]) -> TurnEnd {
     let bg_shell_live = !tmux::get_pane_option_value(pane, tmux::PANE_BG_CMD).is_empty();
     // Claude Code 2.1.x reports live background work in the Stop payload
     // itself (`background_tasks`). The turn ending does not mean the work
@@ -441,9 +429,47 @@ pub(in crate::cli::hook) fn on_stop(
     // 2026-11-25 L-hook-2). Children live → keep task state; drained →
     // write the reset marker.
     mark_task_reset_with(pane, !children_live);
-    if !children_live || bg_shell_live {
+    let resolved = !children_live || bg_shell_live;
+    if resolved {
         set_status(pane, resolve_stop_status(bg_work_live));
-        // Flag the finished turn for attention AFTER set_status, which
+    }
+    TurnEnd {
+        resolved,
+        bg_work_live,
+    }
+}
+
+pub(in crate::cli::hook) fn on_stop(
+    pane: &str,
+    ctx: &AgentContext<'_>,
+    last_message: &str,
+    response: Option<&str>,
+    background_tasks: &[crate::event::BackgroundTask],
+    notifications: Option<desktop_notification::DesktopNotificationSettings>,
+) -> i32 {
+    set_agent_meta(pane, ctx);
+    if !last_message.is_empty() {
+        let msg = sanitize_tmux_value(last_message);
+        tmux::apply_pane_options(
+            pane,
+            &[
+                tmux::PaneOptionWrite::Set {
+                    key: tmux::PANE_PROMPT,
+                    value: &msg,
+                },
+                tmux::PaneOptionWrite::Set {
+                    key: tmux::PANE_PROMPT_SOURCE,
+                    value: "response",
+                },
+            ],
+        );
+    }
+    let TurnEnd {
+        resolved,
+        bg_work_live,
+    } = end_turn(pane, background_tasks);
+    if resolved {
+        // Flag the finished turn for attention AFTER `end_turn`, which
         // clears attention for `idle`. The sidebar clears the flag when
         // the user focuses the pane; a new prompt / activity clears it
         // on the hook side. Skipped when the resolution is deferred to
@@ -507,6 +533,24 @@ pub(in crate::cli::hook) fn on_stop(
     if let Some(resp) = response {
         println!("{resp}");
     }
+    0
+}
+
+/// The turn was interrupted (Claude `Interrupt`, e.g. `Esc`). `Stop` never
+/// follows, so without this the pane stays `running` with a ticking clock
+/// until the next turn completes.
+///
+/// Background work survives an interrupt: async subagents keep running and
+/// still fire `SubagentStop`, so the resolution defers to them exactly as it
+/// does for `Stop`. Unlike `Stop` there is no `done` flag and no desktop
+/// notification, since the user stopped the turn themselves, and the prompt
+/// stays on the row because there is no response to replace it with.
+pub(in crate::cli::hook) fn on_interrupt(pane: &str, ctx: &AgentContext<'_>) -> i32 {
+    set_agent_meta(pane, ctx);
+    end_turn(pane, &[]);
+    // `background` keeps attention, so a permission prompt dismissed with
+    // `Esc` would otherwise leave its flag behind.
+    set_attention(pane, "clear");
     0
 }
 
@@ -1743,6 +1787,109 @@ mod tests {
             Some(",Explore:sub-1"),
             "routes must survive the parent's Stop so live hosts keep routing"
         );
+    }
+
+    fn interrupt_ctx() -> AgentContext<'static> {
+        AgentContext {
+            agent: "claude",
+            cwd: "/repo",
+            permission_mode: "default",
+            worktree: &None,
+            session_id: &None,
+        }
+    }
+
+    #[test]
+    fn on_interrupt_idles_without_done_flag_and_keeps_prompt() {
+        let _guard = tmux::test_mock::install();
+        let pane = "%INTERRUPT_IDLE";
+        tmux::test_mock::set(pane, tmux::PANE_STATUS, "running");
+        tmux::test_mock::set(pane, tmux::PANE_STARTED_AT, "1700000000");
+        tmux::test_mock::set(pane, tmux::PANE_PROMPT, "fix the bug");
+        tmux::test_mock::set(pane, tmux::PANE_PROMPT_SOURCE, "user");
+
+        assert_eq!(on_interrupt(pane, &interrupt_ctx()), 0);
+
+        let get = |key| tmux::test_mock::get(pane, key);
+        assert_eq!(get(tmux::PANE_STATUS).as_deref(), Some("idle"));
+        assert!(
+            !tmux::test_mock::contains(pane, tmux::PANE_STARTED_AT),
+            "the run clock must stop"
+        );
+        assert!(
+            !tmux::test_mock::contains(pane, tmux::PANE_ATTENTION),
+            "the user ended the turn; there is nothing unseen to flag"
+        );
+        assert_eq!(get(tmux::PANE_PROMPT).as_deref(), Some("fix the bug"));
+        assert_eq!(get(tmux::PANE_PROMPT_SOURCE).as_deref(), Some("user"));
+    }
+
+    #[test]
+    fn on_interrupt_at_permission_prompt_clears_the_wait() {
+        let _guard = tmux::test_mock::install();
+        let pane = "%INTERRUPT_WAITING";
+        tmux::test_mock::set(pane, tmux::PANE_STATUS, "waiting");
+        tmux::test_mock::set(pane, tmux::PANE_ATTENTION, "notification");
+        tmux::test_mock::set(pane, tmux::PANE_WAIT_REASON, "permission_prompt");
+
+        on_interrupt(pane, &interrupt_ctx());
+
+        let get = |key| tmux::test_mock::get(pane, key);
+        assert_eq!(get(tmux::PANE_STATUS).as_deref(), Some("idle"));
+        assert!(!tmux::test_mock::contains(pane, tmux::PANE_ATTENTION));
+        assert!(!tmux::test_mock::contains(pane, tmux::PANE_WAIT_REASON));
+    }
+
+    #[test]
+    fn on_interrupt_with_background_shell_lands_background() {
+        let _guard = tmux::test_mock::install();
+        let pane = "%INTERRUPT_BG_SHELL";
+        tmux::test_mock::set(pane, tmux::PANE_STATUS, "waiting");
+        tmux::test_mock::set(pane, tmux::PANE_ATTENTION, "notification");
+        tmux::test_mock::set(pane, tmux::PANE_BG_CMD, "npm run dev");
+
+        on_interrupt(pane, &interrupt_ctx());
+
+        let get = |key| tmux::test_mock::get(pane, key);
+        assert_eq!(get(tmux::PANE_STATUS).as_deref(), Some("background"));
+        assert_eq!(get(tmux::PANE_BG_CMD).as_deref(), Some("npm run dev"));
+        assert!(
+            !tmux::test_mock::contains(pane, tmux::PANE_ATTENTION),
+            "the dismissed prompt's flag must not outlive the interrupt"
+        );
+    }
+
+    #[test]
+    fn on_interrupt_with_live_subagent_defers_to_its_stop() {
+        // Observed on Claude Code 2.1.358: Esc ends the parent's turn, the
+        // async subagent keeps running and fires SubagentStop when done.
+        let _guard = tmux::test_mock::install();
+        let pane = "%INTERRUPT_SUBAGENT";
+        tmux::test_mock::set(pane, tmux::PANE_STATUS, "running");
+        tmux::test_mock::set(pane, tmux::PANE_STARTED_AT, "1700000000");
+        tmux::test_mock::set(pane, tmux::PANE_SUBAGENTS, "general-purpose:sub-1");
+
+        on_interrupt(pane, &interrupt_ctx());
+
+        let get = |key| tmux::test_mock::get(pane, key);
+        assert_eq!(get(tmux::PANE_STATUS).as_deref(), Some("running"));
+        assert_eq!(get(tmux::PANE_STOP_PENDING).as_deref(), Some("1"));
+        assert_eq!(
+            get(tmux::PANE_SUBAGENTS).as_deref(),
+            Some("general-purpose:sub-1")
+        );
+
+        super::super::subagent::on_subagent_stop(
+            pane,
+            Some("sub-1"),
+            None,
+            Some(desktop_notification::DesktopNotificationSettings {
+                enabled: false,
+                events: Default::default(),
+            }),
+        );
+        assert_eq!(get(tmux::PANE_STATUS).as_deref(), Some("idle"));
+        assert!(!tmux::test_mock::contains(pane, tmux::PANE_STARTED_AT));
     }
 
     #[test]

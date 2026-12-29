@@ -11,6 +11,9 @@ pub enum AgentEventKind {
     Notification,
     Stop,
     StopFailure,
+    /// The user (or a hook/service) interrupted the turn. `Stop` does not
+    /// follow, so this is the only end-of-turn signal.
+    Interrupt,
     PermissionDenied,
     CwdChanged,
     SubagentStart,
@@ -38,6 +41,7 @@ impl AgentEventKind {
         Self::Notification,
         Self::Stop,
         Self::StopFailure,
+        Self::Interrupt,
         Self::PermissionDenied,
         Self::CwdChanged,
         Self::SubagentStart,
@@ -62,6 +66,7 @@ impl AgentEventKind {
             Self::Notification => "notification",
             Self::Stop => "stop",
             Self::StopFailure => "stop-failure",
+            Self::Interrupt => "interrupt",
             Self::PermissionDenied => "permission-denied",
             Self::CwdChanged => "cwd-changed",
             Self::SubagentStart => "subagent-start",
@@ -101,6 +106,7 @@ mod tests {
                 | AgentEventKind::Notification
                 | AgentEventKind::Stop
                 | AgentEventKind::StopFailure
+                | AgentEventKind::Interrupt
                 | AgentEventKind::PermissionDenied
                 | AgentEventKind::CwdChanged
                 | AgentEventKind::SubagentStart
@@ -113,7 +119,7 @@ mod tests {
                 | AgentEventKind::TeammateIdle => {}
             }
         }
-        assert_eq!(AgentEventKind::ALL.len(), 17);
+        assert_eq!(AgentEventKind::ALL.len(), 18);
     }
 
     #[test]

@@ -283,6 +283,20 @@ fn handle_event(pane: &str, agent_name: &str, event: AgentEvent) -> (i32, bool) 
             ),
             true,
         ),
+        AgentEvent::Interrupt {
+            agent,
+            cwd,
+            permission_mode,
+            worktree,
+            session_id,
+            ..
+        } => (
+            handlers::on_interrupt(
+                pane,
+                &context::make_ctx(&agent, &cwd, &permission_mode, &worktree, &session_id),
+            ),
+            true,
+        ),
         AgentEvent::SubagentStart {
             agent_type,
             agent_id,

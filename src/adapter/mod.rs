@@ -153,6 +153,17 @@ impl EventBase {
         }
     }
 
+    pub(crate) fn interrupt(self) -> AgentEvent {
+        AgentEvent::Interrupt {
+            agent: self.agent.into(),
+            cwd: self.cwd,
+            permission_mode: self.permission_mode,
+            worktree: self.worktree,
+            agent_id: self.agent_id,
+            session_id: self.session_id,
+        }
+    }
+
     pub(crate) fn permission_denied(self) -> AgentEvent {
         AgentEvent::PermissionDenied {
             agent: self.agent.into(),

@@ -10,6 +10,9 @@ Claude Code is the reference agent for the sidebar — every feature is wired th
 ### Status and prompts
 
 - Live status (`running` / `background` / `waiting` / `idle` / `error`) from `SessionStart` / `UserPromptSubmit` / `Stop`
+- Interrupting a turn (`Esc`) stops the timer and returns the pane to `idle`,
+  without a notification, from `Interrupt` (Claude Code 2.1.335+). Subagents and
+  background shells that outlive the interrupt keep the pane active
 - A `Stop` does not resolve the pane while Claude's `background_tasks` payload
   reports live work: subagents keep the pane `running` (the last
   `SubagentStop` drain resolves it), shells and monitors keep it

@@ -775,6 +775,31 @@ fn stop_failure_full_upstream_payload() {
 }
 
 #[test]
+fn interrupt_full_upstream_payload() {
+    let input = json!({
+        "session_id": "sess-1",
+        "transcript_path": "/tmp/transcript",
+        "cwd": "/home/user/project",
+        "permission_mode": "default",
+        "hook_event_name": "Interrupt",
+        "source": "user",
+        "reason": "stop",
+        "via": "terminal"
+    });
+    assert_eq!(
+        ClaudeAdapter.parse("interrupt", &input).unwrap(),
+        AgentEvent::Interrupt {
+            agent: "claude".into(),
+            cwd: "/home/user/project".into(),
+            permission_mode: "default".into(),
+            worktree: None,
+            agent_id: None,
+            session_id: Some("sess-1".into()),
+        }
+    );
+}
+
+#[test]
 fn unknown_event_ignored() {
     let adapter = ClaudeAdapter;
     assert!(adapter.parse("unknown-event", &json!({})).is_none());

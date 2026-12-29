@@ -714,6 +714,12 @@ const EXPECTED_FULL_OUTPUT: &str = r#"{
           "trigger": "StopFailure"
         },
         {
+          "command": "bash /fake/hook.sh claude interrupt",
+          "event": "interrupt",
+          "matcher": null,
+          "trigger": "Interrupt"
+        },
+        {
           "command": "bash /fake/hook.sh claude permission-denied",
           "event": "permission-denied",
           "matcher": null,
@@ -798,6 +804,17 @@ const EXPECTED_FULL_OUTPUT: &str = r#"{
               "hooks": [
                 {
                   "command": "bash /fake/hook.sh claude elicitation",
+                  "type": "command"
+                }
+              ],
+              "matcher": ""
+            }
+          ],
+          "Interrupt": [
+            {
+              "hooks": [
+                {
+                  "command": "bash /fake/hook.sh claude interrupt",
                   "type": "command"
                 }
               ],

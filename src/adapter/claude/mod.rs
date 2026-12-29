@@ -139,6 +139,13 @@ impl ClaudeAdapter {
             matcher: None,
             kind: AgentEventKind::StopFailure,
         },
+        // `Stop` does not fire when the user interrupts a turn; this is
+        // the only signal that it ended. Requires Claude Code 2.1.335+.
+        HookRegistration {
+            trigger: "Interrupt",
+            matcher: None,
+            kind: AgentEventKind::Interrupt,
+        },
         HookRegistration {
             trigger: "PermissionDenied",
             matcher: None,
@@ -263,6 +270,7 @@ impl EventAdapter for ClaudeAdapter {
                 };
                 Some(base(input).stop_failure(error.into()))
             }
+            "interrupt" => Some(base(input).interrupt()),
             "permission-denied" => Some(base(input).permission_denied()),
             "cwd-changed" => {
                 // Upstream Claude Code sends `"new_cwd"` on CwdChanged; fall

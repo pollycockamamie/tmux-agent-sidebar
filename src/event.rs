@@ -132,6 +132,17 @@ pub enum AgentEvent {
         agent_id: Option<String>,
         session_id: Option<String>,
     },
+    /// The turn was cut short (Claude `Interrupt`, e.g. the user pressed
+    /// `Esc`). Neither `Stop` nor `StopFailure` follows. The payload has
+    /// no response text and no `background_tasks` list.
+    Interrupt {
+        agent: String,
+        cwd: String,
+        permission_mode: String,
+        worktree: Option<WorktreeInfo>,
+        agent_id: Option<String>,
+        session_id: Option<String>,
+    },
     SubagentStart {
         agent_type: String,
         agent_id: Option<String>,
@@ -243,6 +254,7 @@ impl AgentEvent {
             | Self::Notification { session_id, .. }
             | Self::Stop { session_id, .. }
             | Self::StopFailure { session_id, .. }
+            | Self::Interrupt { session_id, .. }
             | Self::SubagentStart { session_id, .. }
             | Self::SubagentStop { session_id, .. }
             | Self::PermissionDenied { session_id, .. }
@@ -270,6 +282,7 @@ impl AgentEvent {
             | Self::Notification { agent_id, .. }
             | Self::Stop { agent_id, .. }
             | Self::StopFailure { agent_id, .. }
+            | Self::Interrupt { agent_id, .. }
             | Self::SubagentStart { agent_id, .. }
             | Self::SubagentStop { agent_id, .. }
             | Self::ToolStart { agent_id, .. }
@@ -294,6 +307,7 @@ impl AgentEvent {
             Self::Notification { .. } => AgentEventKind::Notification,
             Self::Stop { .. } => AgentEventKind::Stop,
             Self::StopFailure { .. } => AgentEventKind::StopFailure,
+            Self::Interrupt { .. } => AgentEventKind::Interrupt,
             Self::SubagentStart { .. } => AgentEventKind::SubagentStart,
             Self::SubagentStop { .. } => AgentEventKind::SubagentStop,
             Self::ToolStart { .. } => AgentEventKind::ToolStart,
